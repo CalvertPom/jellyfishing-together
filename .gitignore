@@ -11,3 +11,4 @@ __pycache__/
 release/
 pkg/
 jellyfishing-firmware.zip
+*.miora

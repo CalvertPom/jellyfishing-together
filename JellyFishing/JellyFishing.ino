@@ -4,13 +4,15 @@
  * 手机连热点 JellyFishTank -> http://192.168.4.1：
  *   一个「召唤水母潮」按钮 + 四个角色按钮（各自 跳跃 / 挥网）。
  *
- * 抄网按现实捕蝶抄网建模：长竹柄 + 金属圆环 + 圆弧底软网袋 + 网格。
- * 网袋不是刚体：它有自己的摆角，用弹簧-阻尼追踪「重力下垂 + 跑动后飘 +
- * 挥网惯性滞后」的目标角，所以挥出去时袋滞后甩在后面、收手时过冲回摆。
- * 命中点取在网袋内部，捕捉姿势由握杆手臂 + 杆角 + 袋角共同表现。
+ * 抄网按现实捕蝶抄网建模：长竹柄 + 金属箍 + 大圆环 + 圆筒形圆底深网袋 + 细网格。
+ * 环平面垂直于柄（侧视为短椭圆），网袋沿环法线方向伸出；袋不是刚体，
+ * 它的摆角以杆方向为基准，用弹簧-阻尼叠加「重力下垂 + 跑动后飘 + 挥网惯性滞后」，
+ * 并被约束在杆的 ±75° 内，因此不会从环的侧面长出来。命中点取在网袋内部，
+ * 捕捉姿势由握杆手臂 + 杆角 + 袋角共同表现。
  *
  * 背景生物按真实运动：蝠鲼胸鳍上下拍翼（4 帧）、章鱼外套膜喷水脉动
  * （膨胀吸水 / 收缩喷射，一冲一停，3 帧）、小鱼 S 形行波摆尾（3 帧，成群错落）。
+ * 朝向约定：精灵一律头朝右，dir<0 时水平翻转；dir 由实际速度符号推导，不会倒着游。
  */
 #include <SPI.h>
 #include <Adafruit_GFX.h>
@@ -32,9 +34,9 @@ static uint16_t* fb = nullptr;
 // ---------------- 画面常量 ----------------
 #define GROUND_Y      196          // 底层角色精灵顶端（26x32 -> 底边 228）
 #define ROD_LEN       26           // 竹柄长度
-#define HOOP_R         7           // 圆环半径（长轴）
-#define BAG_DEP       13           // 软网袋深度
-#define CATCH_R       14           // 命中半径（网袋内部到水母中心）
+#define HOOP_R         8           // 圆环半径（长轴，直径 16px）
+#define BAG_DEP       18           // 软网袋深度（约 1.1 倍环径，现实捕蝶网是深袋）
+#define CATCH_R       15           // 命中半径（网袋内部到水母中心）
 #define SWING_MS      480
 #define JUMP_V        190.0f       // 起跳初速（px/s）
 #define GRAVITY       460.0f
@@ -88,7 +90,7 @@ static uint32_t pFrameT[2] = {0, 0}, pDecide[2] = {0, 0};
 
 // 抄网：杆角（刚体）与网袋摆角（柔性）分开，绘制与命中判定共用同一坐标
 static float netAngle[2] = {-150.0f, -30.0f};   // 竹柄角度（度，屏幕坐标）
-static float bagAng[2]   = {112.0f, 68.0f};     // 网袋摆角（度，90=重力正下）
+static float bagAng[2]   = {-125.0f, -55.0f};   // 网袋摆角（度，绝对角；以杆方向为基准）
 static float bagVel[2]   = {0.0f, 0.0f};
 static int netHX[2], netHY[2], netCX[2], netCY[2], netTipX[2], netTipY[2];
 static bool netActive[2] = {false, false};
@@ -245,54 +247,72 @@ static void drawArm(int who) {
   line(sx, sy + 1, netHX[who], netHY[who] + 1, c);
 }
 
-// 捕蝶抄网：竹柄 + 圆环为刚体（沿杆角旋转），软网袋沿独立摆角 bagAng 甩动
+// 捕蝶抄网：竹柄 + 金属箍 + 大圆环为刚体；圆筒形圆底软网袋箍在环上甩动。
+// 袋的局部坐标是斜坐标：u 轴沿 bagAng（袋深方向），v 轴垂直于杆（与环长轴一致），
+// 所以袋口永远贴在环上，袋身随重力/阻力偏转而弯曲，符合现实软布袋。
 static void drawNet(int who) {
+  const uint16_t METAL = col(186, 206, 218);   // 金属箍
+  const uint16_t MESH  = col(104, 164, 190);   // 细密纱布网眼
+  const uint16_t EDGE  = SPR_PALETTE[C_WHITE]; // 袋口缝线/轮廓
   int hx = netHX[who], hy = netHY[who];
   float a = netAngle[who] * 0.0174533f;
   float ca = cosf(a), sa = sinf(a);
   int x0, y0, x1, y1;
-  auto L = [&](float u0, float v0, float u1, float v1, uint8_t c) {
+  // 刚体局部坐标：u 沿杆，v 垂直杆
+  auto L = [&](float u0, float v0, float u1, float v1, uint16_t c) {
     x0 = hx + (int)(u0 * ca - v0 * sa); y0 = hy + (int)(u0 * sa + v0 * ca);
     x1 = hx + (int)(u1 * ca - v1 * sa); y1 = hy + (int)(u1 * sa + v1 * ca);
     line(x0, y0, x1, y1, c);
   };
   // 竹柄（2px）+ 三道竹节
-  L(0, 0, ROD_LEN, 0, C_BAMBOO);
-  L(0, 1, ROD_LEN, 1, C_BAMBOO);
-  for (int u = 8; u <= 24; u += 8) L(u, -1, u, 2, C_KNOT);
-  // 金属圆环：短轴沿杆方向 3px、长轴垂直杆 HOOP_R，侧视为椭圆
+  L(0, 0, ROD_LEN, 0, SPR_PALETTE[C_BAMBOO]);
+  L(0, 1, ROD_LEN, 1, SPR_PALETTE[C_BAMBOO]);
+  for (int u = 8; u <= 24; u += 8) L(u, -1, u, 2, SPR_PALETTE[C_KNOT]);
+  // 杆端金属箍（套筒）：现实捕蝶网的环就是靠它固定在柄上
+  L(ROD_LEN - 4, -2, ROD_LEN + 1, -2, METAL);
+  L(ROD_LEN - 4,  2, ROD_LEN + 1,  2, METAL);
+  for (int u = ROD_LEN - 4; u <= ROD_LEN + 1; u += 2) L(u, -2, u, 2, METAL);
+  // 大圆环：环平面垂直于柄，侧视为短椭圆（短轴沿杆 3px，长轴垂直杆 HOOP_R）
+  const int HC = ROD_LEN + 2;
   for (int k = 0; k < 24; k++) {
     float t0 = k * 0.2617994f, t1 = (k + 1) * 0.2617994f;
-    L(ROD_LEN + 1 + 3 * cosf(t0), HOOP_R * sinf(t0),
-      ROD_LEN + 1 + 3 * cosf(t1), HOOP_R * sinf(t1), C_WHITE);
+    L(HC + 3 * cosf(t0), HOOP_R * sinf(t0),
+      HC + 3 * cosf(t1), HOOP_R * sinf(t1), EDGE);
   }
-  // 软网袋：以环心为原点，沿 bagAng 方向延伸；袋底为圆弧不是尖角
+  // 软网袋斜坐标：u 沿 bagAng，v 沿环长轴（垂直于杆）
   int cx = netCX[who], cy = netCY[who];
   float b = bagAng[who] * 0.0174533f;
-  float cb = cosf(b), sb = sinf(b);
+  float ubx = cosf(b), uby = sinf(b);
+  float vbx = -sa,     vby = ca;
   auto B = [&](float u, float v, int& x, int& y) {
-    x = cx + (int)(u * cb - v * sb);
-    y = cy + (int)(u * sb + v * cb);
+    x = cx + (int)(u * ubx + v * vbx);
+    y = cy + (int)(u * uby + v * vby);
   };
-  auto LB = [&](float u0, float v0, float u1, float v1, uint8_t c) {
+  auto LB = [&](float u0, float v0, float u1, float v1, uint16_t c) {
     B(u0, v0, x0, y0); B(u1, v1, x1, y1);
     line(x0, y0, x1, y1, c);
   };
-  LB(0, -HOOP_R, BAG_DEP, -3, C_WHITE);
-  LB(0,  HOOP_R, BAG_DEP,  3, C_WHITE);
-  LB(BAG_DEP, -3, BAG_DEP + 2, -2, C_WHITE);
-  LB(BAG_DEP + 2, -2, BAG_DEP + 3, 0, C_WHITE);
-  LB(BAG_DEP + 3, 0, BAG_DEP + 2, 2, C_WHITE);
-  LB(BAG_DEP + 2, 2, BAG_DEP, 3, C_WHITE);
-  // 网眼：两道横筋 + 三条纵筋
-  LB(4, -5.5f, 4, 5.5f, C_WHITE);
-  LB(9, -3.8f, 9, 3.8f, C_WHITE);
-  LB(0, 0, BAG_DEP, 0, C_WHITE);
-  LB(0, -3.5f, BAG_DEP, -1.5f, C_WHITE);
-  LB(0, 3.5f, BAG_DEP, 1.5f, C_WHITE);
+  auto PATH = [&](const float pts[][2], int n, uint16_t c) {
+    for (int k = 0; k + 1 < n; k++) LB(pts[k][0], pts[k][1], pts[k + 1][0], pts[k + 1][1], c);
+  };
+  // 袋身：从环口等宽出发，缓收成圆筒，末端是不尖的半圆袋底
+  static const float TOP[5][2]   = {{0, -HOOP_R}, {4, -8}, {8, -7}, {12, -6}, {15, -4}};
+  static const float BOT[5][2]   = {{0,  HOOP_R}, {4,  8}, {8,  7}, {12,  6}, {15,  4}};
+  static const float ROUND[5][2] = {{15, -4}, {17, -3}, {18, 0}, {17, 3}, {15, 4}};
+  PATH(TOP, 5, EDGE); PATH(BOT, 5, EDGE); PATH(ROUND, 5, EDGE);
+  // 环向横筋（三段折线近似圆筒截面的弧，而非平面直线）
+  for (int k = 0; k < 3; k++) {
+    float u = 4.0f + k * 4.0f, half = 8.0f - k;
+    LB(u - 1, -half, u + 1, 0, MESH);
+    LB(u + 1, 0, u - 1, half, MESH);
+  }
+  // 纵向缝合线（向袋底汇聚）
+  LB(0, 0, 15, 0, MESH);
+  LB(0, -5, 15, -3.5f, MESH);
+  LB(0,  5, 15,  3.5f, MESH);
   if (netActive[who]) {
-    px(netTipX[who], netTipY[who], SPR_PALETTE[C_WHITE]);
-    px(netTipX[who] + 1, netTipY[who], SPR_PALETTE[C_WHITE]);
+    px(netTipX[who], netTipY[who], EDGE);
+    px(netTipX[who] + 1, netTipY[who], EDGE);
   }
 }
 
@@ -444,18 +464,32 @@ static void updateGame(uint32_t ms, float dt) {
       }
     }
     float rodVel = constrain((netAngle[w] - prevAngle) / (dt > 0.001f ? dt : 0.04f), -450.0f, 450.0f);
-    // 目标角 = 重力正下 + 跑动空气阻力后飘 + 挥动惯性滞后
+    // 最短角差，避免 -180/180 环绕让软袋整圈猛甩
+    auto angDiff = [](float x, float y) {
+      float d = fmodf(x - y, 360.0f);
+      if (d > 180.0f) d -= 360.0f;
+      if (d <= -180.0f) d += 360.0f;
+      return d;
+    };
+    float rod = netAngle[w];
+    // 袋口箍在环上，法线即杆方向；目标角 = 杆方向 + 重力下坠(≤55°) + 跑动后飘 + 挥动滞后
     float drag = fminf(fabsf(pV[w]) / 40.0f, 1.0f);
-    float target = 90.0f + (right ? 22.0f : -22.0f) * drag - rodVel * 0.10f;
+    float grav = constrain(angDiff(90.0f, rod) * 0.16f, -25.0f, 25.0f);
+    float target = rod + grav + (right ? 10.0f : -10.0f) * drag - rodVel * 0.04f;
     // 半隐式欧拉弹簧-阻尼：挥网时袋滞后甩在身后，收手后过冲回摆再衰减
-    bagVel[w] += ((target - bagAng[w]) * 85.0f - bagVel[w] * 9.0f) * dt;
+    bagVel[w] += (angDiff(target, bagAng[w]) * 85.0f - bagVel[w] * 9.0f) * dt;
     bagVel[w] = constrain(bagVel[w], -420.0f, 420.0f);
     bagAng[w] += bagVel[w] * dt;
-    bagAng[w] = constrain(bagAng[w], 15.0f, 165.0f);
-    // 环心与袋内命中点（绘制与判定共用）
+    // 软袋箍在环上，不能翻过环口贴到柄前面，也不能被斜切得太厉害：±30°
+    float bias = angDiff(bagAng[w], rod);
+    if (fabsf(bias) > 30.0f) {
+      bagAng[w] = rod + (bias > 0 ? 30.0f : -30.0f);
+      bagVel[w] *= 0.4f;
+    }
+    // 环心与袋内命中点（绘制与判定共用同一坐标系）
     float a = netAngle[w] * 0.0174533f;
-    netCX[w] = netHX[w] + (int)((ROD_LEN + 1) * cosf(a));
-    netCY[w] = netHY[w] + (int)((ROD_LEN + 1) * sinf(a));
+    netCX[w] = netHX[w] + (int)((ROD_LEN + 2) * cosf(a));
+    netCY[w] = netHY[w] + (int)((ROD_LEN + 2) * sinf(a));
     float b = bagAng[w] * 0.0174533f;
     netTipX[w] = netCX[w] + (int)(BAG_DEP * 0.62f * cosf(b));
     netTipY[w] = netCY[w] + (int)(BAG_DEP * 0.62f * sinf(b));
@@ -506,7 +540,9 @@ static void updateGame(uint32_t ms, float dt) {
     if (s.type == 0) mul = (fr == 2) ? 1.35f : 0.85f;                 // 翼下压推力大
     else if (s.type == 2) mul = (fr == 2) ? 2.6f : ((fr == 0) ? 0.25f : 0.9f);  // 喷射/吸水
     s.x += s.vx * mul * dt;
-    if (s.x < -70 || s.x > 310) s.on = false;
+    // 朝向永远由实际速度符号推导：精灵统一头朝右，dir<0 才翻转，杜绝倒着游
+    s.dir = s.vx >= 0 ? 1 : -1;
+    if (s.x < -70 || s.x > 340) s.on = false;   // 留出鱼群末位出场的余量
   }
   static uint32_t lastSwim = 0;
   if (ms - lastSwim > (uint32_t)random(4200, 7200)) {

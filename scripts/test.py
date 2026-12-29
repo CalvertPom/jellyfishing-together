@@ -27,8 +27,11 @@ for name, value in {"TFT_SCLK": 12, "TFT_MOSI": 11, "TFT_RST": 8, "TFT_DC": 9, "
     check(re.search(r"#define\s+" + name + r"\s+" + str(value) + r"\b", cfg), "config.h pin mismatch: " + name)
 for pin in (12, 11, 8, 9, 10):
     check("GPIO%d" % pin in readme, "README missing GPIO%d" % pin)
-for token in ("drawNet", "bagAng", "spawnWave", "Swimmer", "Catch!", "pendingWave"):
+for token in ("drawNet", "bagAng", "spawnWave", "Swimmer", "Catch!", "pendingWave",
+              "s.dir = s.vx >= 0", "angDiff", "vby = ca"):
     check(token in ino, "Missing implementation token: " + token)
+spr = (root / "gen_sprites.py").read_text(encoding="utf-8")
+check("mirror(fish(fr))" in spr, "Sprite orientation convention (head right + mirror) missing")
 for act in ("/a?act=wave&n=", "act('jump','sb',this)", "act('swing','pt',this)"):
     check(act in web, "Missing web action: " + act)
 check('AP_SSID "JellyFishTank"' in cfg, "Wrong AP SSID")

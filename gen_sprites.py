@@ -6,6 +6,8 @@
   抄网 = 捕蝶抄网（长竹柄 + 金属圆环 + 圆弧底软网袋 + 网格），网袋由固件弹簧摆角驱动；
   水母 6 色 × 收缩/舒张脉动帧（收缩上升、舒张下沉）× 触手摆动；
   背景：蝠鲼 4 帧拍翼、章鱼 3 帧喷水脉动、小鱼 3 帧 S 形摆尾（可成群）。
+朝向约定（重要）：所有背景生物精灵一律「头/前进方向朝右 = +x」，
+固件里 dir<0 时整体水平翻转，保证游动方向与身体朝向永远一致，不会倒着游。
 每个精灵 4x 超采样绘制后最近邻缩回 1x，得到干净的 1px 像素描边。
 """
 import os
@@ -99,6 +101,15 @@ def make(w, h, draw_fn):
     return w, h, data, small
 
 
+def mirror(spr):
+    """水平镜像精灵，统一成「头朝右 = +x」的朝向约定。"""
+    w, h, data, im = spr
+    out = []
+    for y in range(h):
+        out.extend(reversed(data[y * w:(y + 1) * w]))
+    return w, h, out, im.transpose(Image.FLIP_LEFT_RIGHT)
+
+
 # ---------------- 海绵宝宝（两帧跑动：腿部/手臂摆动） ----------------
 def spongebob(frame):
     W, H = 26, 32
@@ -185,32 +196,38 @@ def jelly(contract, wig, tone):
     return make(W, H, draw)
 
 
-# ---------------- 蝠鲼：4 帧拍翼（翼上扬→平→下压→平） ----------------
-# 真实蝠鲼靠胸鳍像鸟翼一样上下拍动；翼尖上下移动、翼展在上扬/下压时略收窄，
-# 体盘中部保持稳定，头前一对头鳍、后方一条细长尾鞭。
+# ---------------- 蝠鲼：4 帧拍翼（翼上扬→平→下压→平），俯视朝右 ----------------
+# 真实蝠鲼靠胸鳍像鸟翼一样上下拍动，前进方向为头（右侧）。
+# 俯视投影里，翼上扬/下压时翼尖离开体盘平面、翼展投影收窄；平翼时翼展最大。
+# 头在右（一对头鳍 + 双眼），尾鞭细长拖在左后方。
 def manta(frame):
     W, H = 44, 22
-    TIP = [2, 10, 17, 10]          # 翼尖 y
-    SPAN = [4, 1, 4, 1]           # 左翼尖 x（右翼尖 = 43 - x）
+    SPAN = [4, 9, 4, 9]           # 半翼展（翼尖离中轴 y=11 的距离）
+    TIPX = [15, 12, 15, 12]      # 翼尖 x：拍翼时略后掠，平翼时前伸
     def draw(px, line, rect, ellipse, poly, fillpoly, arc):
-        tip, L = TIP[frame], SPAN[frame]
-        R = 43 - L
-        mid = (tip + 10) // 2
-        wing = [(L, tip), (11, mid), (17, 6), (22, 5), (27, 6), (33, mid), (R, tip),
-                (36, 14), (27, 15), (22, 17), (17, 15), (8, 14)]
-        poly(wing, 'M')
-        line([(L + 3, tip + 1), (14, 9), (22, 8), (30, 9), (R - 3, tip + 1)], 'C')
-        line([(22, 6), (22, 15)], 'C')                      # 背中脊
-        # 头鳍（cephalic lobes）：随拍翼微微俯仰
+        sp, tx = SPAN[frame], TIPX[frame]
+        body = [(11, 11), (tx, 11 - sp), (20, 11 - 7), (30, 11 - 6),
+                (38, 11 - 4), (43, 11),
+                (38, 11 + 4), (30, 11 + 6), (20, 11 + 7), (tx, 11 + sp)]
+        poly(body, 'M')
+        # 前缘高光 + 背中脊（体盘中部始终稳定）+ 翼肋，保持 1px 描边风格
+        line([(tx, 11 - sp), (20, 11 - 7), (30, 11 - 6), (38, 11 - 4), (43, 11)], 'C')
+        line([(tx, 11 + sp), (20, 11 + 7), (30, 11 + 6), (38, 11 + 4), (43, 11)], 'C')
+        line([(13, 11), (40, 11)], 'C')
+        line([(tx + 3, 11 - sp + 2), (24, 11 - 4)], 'C')
+        line([(tx + 3, 11 + sp - 2), (24, 11 + 4)], 'C')
+        # 头鳍（cephalic lobes）随拍翼微微俯仰
         off = 0 if frame == 1 or frame == 3 else (1 if frame == 0 else -1)
-        line([(18, 6), (15, 2 + off)], 'M'); line([(26, 6), (29, 2 + off)], 'M')
-        # 尾鞭
-        line([(22, 17), (22, 19), (23, 21)], 'M')
-        px(18, 8, 'W'); px(26, 8, 'W'); px(19, 8, 'B'); px(25, 8, 'B')
+        line([(39, 11 - 4), (43, 11 - 7 + off)], 'M')
+        line([(39, 11 + 4), (43, 11 + 7 - off)], 'M')
+        # 尾鞭：从体盘后缘向左后方拖出
+        line([(11, 11), (5, 12), (0, 13)], 'M')
+        px(37, 8, 'W'); px(37, 14, 'W'); px(38, 8, 'B'); px(38, 14, 'B')
     return make(W, H, draw)
 
 
 # ---------------- 小鱼：3 帧 S 形身体波动 + 分叉尾摆（行波从头传到尾） ----------------
+# 底图画成头在左，最后统一 mirror() 成头朝右（与蝠鲼/章鱼及固件翻转约定一致）。
 def fish(frame):
     W, H = 18, 10
     BEND = [-1, 0, 1]
@@ -232,38 +249,35 @@ def fish(frame):
     return make(W, H, draw)
 
 
-# ---------------- 章鱼：3 帧喷水推进（膨胀吸水→过渡→收缩喷射） ----------------
-# 现实章鱼：外套膜膨胀吸水、触手舒展近乎停住；收缩时把水从漏斗喷出，
-# 8 条触手并拢成流线束拖在身后，身体猛地前窜，然后重新膨胀。
+# ---------------- 章鱼：3 帧喷水推进（膨胀吸水→过渡→收缩喷射），侧视朝右 ----------------
+# 现实章鱼喷射前进时外套膜（头）在前、8 条触手并拢成流线束拖在身后，
+# 漏斗朝后下方把水喷出，身体一冲一停。这里外套膜在右、触手向左后方拖曳。
 def octopus(frame):
     W, H = 26, 24
-    MANTLE = [(5, 0, 20, 14), (7, 0, 18, 13), (9, 0, 16, 11)]
+    MANTLE = [(12, 2, 25, 19), (14, 3, 24, 18), (16, 4, 23, 16)]
     def draw(px, line, rect, ellipse, poly, fillpoly, arc):
         ellipse(MANTLE[frame], 'Q')
-        arc((8, 2, 17, 11), 185, 355, 'K')                  # 外套膜高光
+        arc((15, 4, 23, 14), 200, 340, 'K')                  # 外套膜高光
         if frame == 2:
-            line([(9, 6), (11, 6)], 'W'); line([(14, 6), (16, 6)], 'W')  # 喷射时眯眼
+            line([(19, 9), (22, 9)], 'W')                     # 喷射时眯眼
         else:
-            ellipse((9, 6, 12, 9), 'W'); ellipse((14, 6, 17, 9), 'W')
-            px(10, 7, 'B'); px(15, 7, 'B'); px(10, 7, 'W')
-        base = [13, 12, 11][frame]
-        spread = [1.0, 0.55, 0.10][frame]                    # 收缩时触手向中心收束
+            ellipse((18, 7, 22, 11), 'W')
+            px(20, 9, 'B'); px(20, 8, 'W')
+        spread = [1.0, 0.55, 0.12][frame]                    # 收缩时触手向中心收束
         for i in range(8):
-            x0 = 4 + i * 2
+            y0 = 5 + i * 2
             pts = []
-            for k in range(6):
-                yy = base + k * 2
-                dx = (x0 - 12.5) * spread * 0.36
-                dx += ((k + frame + i) % 3 - 1) * (1 if frame < 2 else 0.6)
-                if frame == 2:
-                    dx += 2                                   # 整束被水流带向后方
-                pts.append((x0 + dx, min(yy, 23)))
+            for k in range(7):
+                xx = max(12 - k * 1.9, 0)
+                dy = (y0 - 12.5) * spread * 0.38
+                dy += ((k + frame + i) % 3 - 1) * (1 if frame < 2 else 0.5)
+                pts.append((xx, min(max(y0 + dy, 0), 23)))
             line(pts, 'Q' if i % 2 == 0 else 'K')
-        for (sx, sy) in ((6, 15), (11, 18), (16, 15), (19, 20)):
+        for (sx, sy) in ((3, 8), (6, 14), (2, 18), (9, 20)):
             px(sx, sy, 'K')                                   # 吸盘
         if frame == 2:
-            for (sx, sy) in ((1, 9), (0, 11), (2, 7), (1, 13)):
-                px(sx, sy, 'C')                               # 漏斗喷出的水流
+            for (sx, sy) in ((0, 12), (1, 14), (2, 16), (0, 17), (3, 13)):
+                px(sx, sy, 'C')                               # 漏斗向左后方喷出的水流
     return make(W, H, draw)
 
 
@@ -282,7 +296,7 @@ for fr in range(2):
 for fr in range(4):
     SPR['manta_%d' % fr] = manta(fr)
 for fr in range(3):
-    SPR['fish_%d' % fr] = fish(fr)
+    SPR['fish_%d' % fr] = mirror(fish(fr))     # 统一朝右：头在右、尾在左
     SPR['octopus_%d' % fr] = octopus(fr)
 TONES = {'cyan': 'C', 'blue': 'U', 'pink': 'P', 'orange': 'O', 'purple': 'Q', 'lime': 'T'}
 for tname, tone in TONES.items():
@@ -375,42 +389,58 @@ for i, bx in enumerate((10, 30, 118, 210, 230)):
     sline(pts, PAL[8])
 for (bx, by) in ((28, 40), (212, 64), (96, 28), (150, 92), (228, 120), (60, 76), (186, 36)):
     scircle(bx, by, 2, PAL[5])
-# 上方飘过的背景鱼：蝠鲼拍翼中间帧、章鱼膨胀帧、一小群错落的小鱼
-sput('manta_1', 96, 26)
-sput('octopus_0', 18, 72)
+# 上方飘过的背景鱼（全部头朝游动方向，不会出现倒着游）
+sput('manta_1', 96, 26)                      # 蝠鲼朝右拍翼
+sput('octopus_0', 18, 72)                    # 章鱼朝右喷水
 for (fx, fy, fr) in ((176, 56, 0), (194, 62, 1), (210, 52, 2), (228, 66, 0)):
-    sput('fish_%d' % fr, fx, fy)
+    sput('fish_%d' % fr, fx, fy, flip=True)  # 一小群朝左，整体翻转后头仍在左
 # 水母潮（中下高度：站着够得着 / 跳起来够得着）
 for name, x, y in (('j_cyan_2', 36, 132), ('j_orange_0', 92, 156),
                    ('j_purple_1', 146, 140), ('j_lime_3', 196, 168),
                    ('j_blue_0', 122, 178), ('j_pink_2', 62, 160)):
     sput(name, x, y)
 
-# 捕蝶抄网：长竹柄 + 金属圆环 + 圆弧底软网袋；袋角由固件弹簧摆角给出
+# 捕蝶抄网：竹柄 + 金属箍 + 大圆环 + 圆筒圆底深网袋（与固件 drawNet 同款斜坐标）
 def snet(hx, hy, ang, bagang):
     a = math.radians(ang)
+    ca, sa = math.cos(a), math.sin(a)
     def P(u, v):
-        return (hx + u * math.cos(a) - v * math.sin(a), hy + u * math.sin(a) + v * math.cos(a))
-    ROD, HR, DEP = 26, 7, 13
+        return (hx + u * ca - v * sa, hy + u * sa + v * ca)
+    ROD, HR, DEP, HC = 26, 8, 18, 28
+    METAL = (186, 206, 218, 255)
+    MESH = (104, 164, 190, 255)
+    EDGE = PAL[3]
     for v in (0, 1):
         sline([P(0, v), P(ROD, v)], PAL[14])
     for u in (8, 16, 24):
         sline([P(u, -1), P(u, 2)], PAL[15])
-    cx, cy = P(ROD + 1, 0)
-    ring = [P(ROD + 1 + 3 * math.cos(k * math.pi / 12), HR * math.sin(k * math.pi / 12))
+    sline([P(ROD - 4, -2), P(ROD + 1, -2)], METAL)
+    sline([P(ROD - 4, 2), P(ROD + 1, 2)], METAL)
+    for u in range(ROD - 4, ROD + 2, 2):
+        sline([P(u, -2), P(u, 2)], METAL)
+    ring = [P(HC + 3 * math.cos(k * math.pi / 12), HR * math.sin(k * math.pi / 12))
             for k in range(25)]
-    sline(ring, PAL[3])
+    sline(ring, EDGE)
+    cx, cy = P(HC, 0)
     b = math.radians(bagang)
+    ubx, uby, vbx, vby = math.cos(b), math.sin(b), -sa, ca
     def B(u, v):
-        return (cx + u * math.cos(b) - v * math.sin(b), cy + u * math.sin(b) + v * math.cos(b))
-    sline([B(0, -HR), B(DEP, -3)], PAL[3])
-    sline([B(0, HR), B(DEP, 3)], PAL[3])
-    sline([B(DEP, -3), B(DEP + 2, -2), B(DEP + 3, 0), B(DEP + 2, 2), B(DEP, 3)], PAL[3])
-    for u, half in ((4, 5.5), (9, 3.8)):
-        sline([B(u, -half), B(u, half)], PAL[3])
-    sline([B(0, 0), B(DEP, 0)], PAL[3])
-    sline([B(0, -3.5), B(DEP, -1.5)], PAL[3])
-    sline([B(0, 3.5), B(DEP, 1.5)], PAL[3])
+        return (cx + u * ubx + v * vbx, cy + u * uby + v * vby)
+    def LB(p0, p1, c):
+        sline([B(*p0), B(*p1)], c)
+    def PATH(pts, c):
+        for k in range(len(pts) - 1):
+            LB(pts[k], pts[k + 1], c)
+    PATH([(0, -HR), (4, -8), (8, -7), (12, -6), (15, -4)], EDGE)
+    PATH([(0, HR), (4, 8), (8, 7), (12, 6), (15, 4)], EDGE)
+    PATH([(15, -4), (17, -3), (18, 0), (17, 3), (15, 4)], EDGE)
+    for k in range(3):
+        u, half = 4 + k * 4, 8 - k
+        LB((u - 1, -half), (u + 1, 0), MESH)
+        LB((u + 1, 0), (u - 1, half), MESH)
+    LB((0, 0), (15, 0), MESH)
+    LB((0, -5), (15, -3.5), MESH)
+    LB((0, 5), (15, 3.5), MESH)
     return B(DEP * 0.62, 0)
 
 # 手臂：从肩连到握杆的手（捕捉姿势）
@@ -418,8 +448,8 @@ sput('spongebob_1', 56, 196)
 sput('patrick_0', 158, 196, flip=True)
 sline([(56 + 18, 196 + 9), (56 + 20, 206)], PAL[1], 2)
 sline([(158 + 8, 196 + 9), (158 + 6, 206)], PAL[10], 2)
-snet(56 + 20, 206, -150, 112)     # 朝右跑：竿举在身后，网袋重力下垂并向后飘
-snet(158 + 6, 206, -30, 68)      # 朝左跑：镜像
+snet(56 + 20, 206, -150, -169)   # 朝右跑：竿举在身后，软袋箍在环上向后拖并略下垂
+snet(158 + 6, 206, -30, -11)     # 朝左跑：镜像
 
 F = {0:[7,5,5,5,7],1:[2,6,2,2,7],2:[7,1,7,4,7],3:[7,1,7,1,7],4:[5,5,7,1,1],
      5:[7,4,7,1,7],6:[7,4,7,5,7],7:[7,1,2,2,2],8:[7,5,7,5,7],9:[7,5,7,1,7]}
