@@ -22,7 +22,7 @@ echo.
 echo 完成！板子重启后：
 echo   手机连 WiFi 热点 JellyFishTank（无密码）
 echo   浏览器打开 http://192.168.4.1
-echo   召唤水母潮、点海绵宝宝/派大星各自的跳跃与挥网
+echo   召唤水母潮、点海绵宝宝/派大星各自的「跳跃挥网」与「挥网」
 echo   BOOT 键：短按召唤水母潮，长按两人同时挥网
 echo.
 pause

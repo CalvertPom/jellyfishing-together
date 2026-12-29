@@ -10,9 +10,13 @@
  * 并被约束在杆的 ±75° 内，因此不会从环的侧面长出来。命中点取在网袋内部，
  * 捕捉姿势由握杆手臂 + 杆角 + 袋角共同表现。
  *
- * 背景生物按真实运动：蝠鲼胸鳍上下拍翼（4 帧）、章鱼外套膜喷水脉动
- * （膨胀吸水 / 收缩喷射，一冲一停，3 帧）、小鱼 S 形行波摆尾（3 帧，成群错落）。
- * 朝向约定：精灵一律头朝右，dir<0 时水平翻转；dir 由实际速度符号推导，不会倒着游。
+ * 背景生物按真实运动：蝠鲼胸鳍上下拍翼（4 帧，下压前冲、上扬滑翔）、章鱼外套膜
+ * 喷水脉动（膨胀吸水近乎停住 / 收缩喷射前窜，3 帧）、小鱼 S 形行波摆尾（3 帧，成群错落）。
+ * 朝向约定：精灵一律头朝右，dir<0 时水平翻转；dir 由实际速度符号推导（有符号类型），
+ * 且同种个体的帧相位随机错开，因此相向而行的两只不会保持同一姿势。
+ *
+ * 交互：跳跃按钮让角色跳起的同时挥网；挥网按钮 3 秒冷却；水母路过时偶尔自动挥一次网
+ * （随机 60~95 秒冷却，绝不每次遇到都挥），平常两人只举网在底层走动。
  */
 #include <SPI.h>
 #include <Adafruit_GFX.h>
@@ -38,6 +42,8 @@ static uint16_t* fb = nullptr;
 #define BAG_DEP       18           // 软网袋深度（约 1.1 倍环径，现实捕蝶网是深袋）
 #define CATCH_R       15           // 命中半径（网袋内部到水母中心）
 #define SWING_MS      480
+#define BTN_SWING_CD  3000           // 按钮激活挥网的冷却（ms）
+#define AUTO_SWING_CD 60000          // 自动挥网最小冷却 1 分钟，触发后随机 60~95 秒
 #define JUMP_V        190.0f       // 起跳初速（px/s）
 #define GRAVITY       460.0f
 #define WAVE_Y_MIN    138          // 水母潮高度：站着够得着 / 跳起够得着
@@ -71,7 +77,8 @@ static const int SWIM_W[3] = {44, 18, 26}, SWIM_H[3] = {22, 10, 24};
 struct Jelly   { bool on; float x, y, vx, phase; uint8_t tone, contract, wig; };
 struct Part    { bool on; float x, y, vx, vy; uint16_t life; uint8_t col; };
 struct Bubble  { float x, y, v; };
-struct Swimmer { bool on; float x, y, vx; uint8_t type, dir; uint32_t t0; uint16_t phase; };
+// dir 必须是有符号类型：-1 需要真的为负，否则 blit 的翻转判断永远不成立
+struct Swimmer { bool on; float x, y, vx; uint8_t type; int8_t dir; uint32_t t0; uint16_t phase; };
 
 static Jelly jellies[MAX_JELLY];
 static Part parts[MAX_PART];
@@ -97,6 +104,9 @@ static bool netActive[2] = {false, false};
 
 static uint32_t swingStart[2] = {0, 0};
 static bool swinging[2] = {false, false};
+static uint32_t lastBtnSwing[2]  = {0, 0};            // 挥网按钮 3 秒冷却
+static uint32_t nextAutoSwing[2] = {60000, 75000};    // 开机 1 分钟后才可能自动挥网，两人错开
+static uint32_t lastAutoCheck = 0;
 static int score[2] = {0, 0};
 static uint32_t caughtTotal = 0, missedTotal = 0;
 static volatile int pendingWave = 0;
@@ -199,7 +209,7 @@ static void drawBubbles(uint32_t ms) {
   }
 }
 
-// 背景生物：帧按各自物种的运动周期选择，并带身体起伏
+// 背景生物：帧按各自物种的运动周期选择，phase 让同种个体不同步
 static int swimFrame(const Swimmer& s, uint32_t ms) {
   uint32_t el = (ms - s.t0) + s.phase;
   if (s.type == 0) return (el / 260) % 4;        // 蝠鲼拍翼 ~1.04s
@@ -212,11 +222,9 @@ static void drawSwimmers(uint32_t ms) {
     Swimmer& s = swimmers[i];
     if (!s.on) continue;
     int fr = swimFrame(s, ms);
-    int yy = (int)s.y;
-    if (s.type == 0) yy += (fr == 0 ? -1 : (fr == 2 ? 1 : 0));  // 拍翼伴随起伏
-    if (s.type == 2) yy += (fr == 2 ? -2 : 0);                    // 喷射时抬头
+    // 拍翼（俯视 z 方向）与喷水推进都是沿前进方向的力，不做画面上下起伏
     blit(SWIM_SPR[s.type][fr], SWIM_W[s.type], SWIM_H[s.type],
-         (int)s.x, yy, s.dir < 0);
+         (int)s.x, (int)s.y, s.dir < 0);   // dir 为 int8_t，-1 时真正镜像
   }
 }
 
@@ -382,7 +390,9 @@ static void spawnSwimmer(uint8_t type, uint32_t ms) {
   int i = freeSwimmer();
   if (i < 0) return;
   Swimmer& s = swimmers[i];
-  s.on = true; s.type = type; s.dir = dir; s.t0 = ms; s.phase = 0;
+  s.on = true; s.type = type; s.dir = dir; s.t0 = ms;
+  // 同种个体帧相位错开：相向而行的两只蝠鲼/章鱼不会保持同一姿势
+  s.phase = (uint16_t)random(0, type == 0 ? 1040 : 900);
   s.vx = (type == 0 ? 10.0f + random(0, 12) : 12.0f + random(0, 10)) * dir;
   s.x = dir > 0 ? -SWIM_W[type] - 4.0f : 244.0f;
   s.y = (float)random(16, 86);
@@ -405,22 +415,32 @@ static void saveScores() {
   prefs.putInt("pt", score[1]);
   prefs.end();
 }
-static void doSwing(int who) {
+// byButton=true 走 3 秒冷却；force=true 供跳跃按钮「跳跃同时挥网」强制触发
+static void doSwing(int who, uint32_t ms, bool byButton, bool force = false) {
+  if (swinging[who]) return;
+  if (byButton) {
+    if (!force && lastBtnSwing[who] && ms - lastBtnSwing[who] < BTN_SWING_CD) return;
+    lastBtnSwing[who] = ms;
+  } else {
+    if (ms < nextAutoSwing[who]) return;
+    nextAutoSwing[who] = ms + (uint32_t)random(60000, 95000);  // 下次自动挥网 ≥1 分钟
+  }
   swinging[who] = true;
-  swingStart[who] = millis();
+  swingStart[who] = ms;
 }
-static void doJump(int who) {
+static void doJump(int who, uint32_t ms) {
   if (pAir[who]) return;
   pAir[who] = true;
   pVY[who] = -JUMP_V;
+  doSwing(who, ms, true, true);   // 跳跃的同时就挥网，不是单纯跳一下
 }
 
 static void updateGame(uint32_t ms, float dt) {
-  // 手机端指令：浪潮 / 两人各自的跳跃与挥网
+  // 手机端指令：浪潮 / 两人各自的跳跃（含挥网）与挥网
   if (pendingWave) { spawnWave(pendingWave); pendingWave = 0; }
   for (int w = 0; w < 2; w++) {
-    if (pendingJump[w])  { doJump(w);  pendingJump[w] = false; }
-    if (pendingSwing[w]) { doSwing(w); pendingSwing[w] = false; }
+    if (pendingJump[w])  { doJump(w, ms);  pendingJump[w] = false; }
+    if (pendingSwing[w]) { doSwing(w, ms, true); pendingSwing[w] = false; }
   }
 
   // 底层自主跑动 + 跳跃抛物线
@@ -531,14 +551,32 @@ static void updateGame(uint32_t ms, float dt) {
     }
   }
 
-  // 背景生物：蝠鲼拍翼推进、小鱼群同步游动、章鱼喷水一冲一停
+  // 自动挥网：水母路过时偶尔挥一次，随机 60~95 秒冷却，平常只举网走动
+  if (ms - lastAutoCheck > 500) {
+    lastAutoCheck = ms;
+    for (int w = 0; w < 2; w++) {
+      if (swinging[w] || pAir[w] || ms < nextAutoSwing[w]) continue;
+      bool near = false;
+      for (int i = 0; i < MAX_JELLY; i++) {
+        Jelly& j = jellies[i];
+        if (!j.on) continue;
+        float dx = fabsf((j.x + 9.0f) - (pX[w] + 13.0f));
+        float dy = (j.y + 9.0f) - (pY[w] + 16.0f);
+        if (dx < 40.0f && dy > -70.0f && dy < 20.0f) { near = true; break; }
+      }
+      if (near && random(0, 100) < 30) doSwing(w, ms, false);
+    }
+  }
+
+  // 背景生物：拍翼下压前冲/上扬滑翔、小鱼摆尾行波、章鱼喷水一冲一停
   for (int i = 0; i < MAX_SWIM; i++) {
     Swimmer& s = swimmers[i];
     if (!s.on) continue;
     int fr = swimFrame(s, ms);
     float mul = 1.0f;
-    if (s.type == 0) mul = (fr == 2) ? 1.35f : 0.85f;                 // 翼下压推力大
-    else if (s.type == 2) mul = (fr == 2) ? 2.6f : ((fr == 0) ? 0.25f : 0.9f);  // 喷射/吸水
+    if (s.type == 0) mul = (fr == 2) ? 1.6f : ((fr == 0) ? 0.55f : 0.95f);  // 翼下压前冲、上扬滑翔
+    else if (s.type == 1) mul = (fr == 1) ? 1.12f : 0.94f;                    // 摆尾推力起伏
+    else mul = (fr == 2) ? 2.8f : ((fr == 0) ? 0.18f : 0.8f);                 // 喷射/吸水
     s.x += s.vx * mul * dt;
     // 朝向永远由实际速度符号推导：精灵统一头朝右，dir<0 才翻转，杜绝倒着游
     s.dir = s.vx >= 0 ? 1 : -1;
@@ -609,6 +647,12 @@ void handleAction() {
     return;
   }
   if (act == "swing") {
+    // 3 秒冷却：连点不叠挥网，网页会提示「挥网冷却中」
+    uint32_t last = lastBtnSwing[w];
+    if (last && millis() - last < BTN_SWING_CD) {
+      server.send(429, "text/plain", "cooldown");
+      return;
+    }
     pendingSwing[w] = true;
     server.send(200, "text/plain", "ok");
     return;
@@ -619,16 +663,26 @@ void handleAction() {
 void handleStatus() {
   int ns = 0;
   for (int i = 0; i < MAX_SWIM; i++) ns += swimmers[i].on ? 1 : 0;
-  char buf[256];
+  uint32_t now = millis();
+  auto cdLeft = [&](int w) {
+    uint32_t last = lastBtnSwing[w];
+    return (last && now - last < BTN_SWING_CD) ? (int)(BTN_SWING_CD - (now - last)) : 0;
+  };
+  auto autoLeft = [&](int w) {
+    return nextAutoSwing[w] > now ? (int)((nextAutoSwing[w] - now) / 1000) : 0;
+  };
+  char buf[320];
   snprintf(buf, sizeof(buf),
            "{\"jelly\":%d,\"sb\":%d,\"pt\":%d,\"caught\":%u,\"missed\":%u,"
            "\"sbSwing\":%d,\"ptSwing\":%d,\"sbAir\":%d,\"ptAir\":%d,"
            "\"sbX\":%d,\"ptX\":%d,\"sbY\":%d,\"ptY\":%d,\"fish\":%d,"
-           "\"bagSb\":%d,\"bagPt\":%d,\"rodSb\":%d}",
+           "\"bagSb\":%d,\"bagPt\":%d,\"rodSb\":%d,"
+           "\"cdSb\":%d,\"cdPt\":%d,\"autoSb\":%d,\"autoPt\":%d}",
            countJellies(), score[0], score[1], (unsigned)caughtTotal, (unsigned)missedTotal,
            swinging[0] ? 1 : 0, swinging[1] ? 1 : 0, pAir[0] ? 1 : 0, pAir[1] ? 1 : 0,
            (int)pX[0], (int)pX[1], (int)pY[0], (int)pY[1], ns,
-           (int)bagAng[0], (int)bagAng[1], (int)netAngle[0]);
+           (int)bagAng[0], (int)bagAng[1], (int)netAngle[0],
+           cdLeft(0), cdLeft(1), autoLeft(0), autoLeft(1));
   server.send(200, "application/json", buf);
 }
 

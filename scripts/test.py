@@ -28,10 +28,13 @@ for name, value in {"TFT_SCLK": 12, "TFT_MOSI": 11, "TFT_RST": 8, "TFT_DC": 9, "
 for pin in (12, 11, 8, 9, 10):
     check("GPIO%d" % pin in readme, "README missing GPIO%d" % pin)
 for token in ("drawNet", "bagAng", "spawnWave", "Swimmer", "Catch!", "pendingWave",
-              "s.dir = s.vx >= 0", "angDiff", "vby = ca"):
-    check(token in ino, "Missing implementation token: " + token)
+              "s.dir = s.vx >= 0", "angDiff", "vby = ca",
+              "int8_t dir", "s.phase = ", "BTN_SWING_CD", "AUTO_SWING_CD",
+              "nextAutoSwing", "doSwing(who, ms, true, true)", "r.status===429"):
+    check(token in ino or token in web, "Missing implementation token: " + token)
 spr = (root / "gen_sprites.py").read_text(encoding="utf-8")
 check("mirror(fish(fr))" in spr, "Sprite orientation convention (head right + mirror) missing")
+check("跳跃挥网" in web, "Jump button must swing the net at the same time")
 for act in ("/a?act=wave&n=", "act('jump','sb',this)", "act('swing','pt',this)"):
     check(act in web, "Missing web action: " + act)
 check('AP_SSID "JellyFishTank"' in cfg, "Wrong AP SSID")

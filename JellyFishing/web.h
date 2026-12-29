@@ -66,24 +66,26 @@ static const char PAGE[] PROGMEM = R"rawliteral(
     <div class="pair" id="sbCard">
       <div class="who">海绵宝宝</div>
       <div class="ops">
-        <button onclick="act('jump','sb',this)">跳跃</button>
+        <button onclick="act('jump','sb',this)">跳跃挥网</button>
         <button onclick="act('swing','sb',this)">挥网</button>
       </div>
-      <div class="tip">跳起来再挥网，能够到更高的水母</div>
+      <div class="tip">跳起来的同时就挥网，能够到更高的水母</div>
     </div>
     <div class="pair" id="ptCard">
       <div class="who">派大星</div>
       <div class="ops">
-        <button onclick="act('jump','pt',this)">跳跃</button>
+        <button onclick="act('jump','pt',this)">跳跃挥网</button>
         <button onclick="act('swing','pt',this)">挥网</button>
       </div>
-      <div class="tip">跳起来再挥网，能够到更高的水母</div>
+      <div class="tip">跳起来的同时就挥网，能够到更高的水母</div>
     </div>
   </div>
 
-  <div class="hint">两人默认只在底层举着捕蝶抄网（竹柄＋圆环＋软网袋）跑来跑去，点按钮才会跳跃或挥网；<br>
+  <div class="hint">两人默认只在底层举着捕蝶抄网（竹柄＋金属箍＋大圆环＋圆底深网袋）走动，不点按钮不跳也不挥网；<br>
+  点「跳跃挥网」会跳起来的同时挥网，能够到更高的水母；「挥网」站着挥，按钮冷却 3 秒；<br>
+  水母路过时两人偶尔会自己挥一次网（至少隔 1 分钟），不会每次遇到都挥；<br>
   水母按真实脉动一上一下（收缩上升、松开下降），水母潮从两人够得着/跳起够得着的高度飘过；<br>
-  上方有拍翼的蝠鲼、成群摆尾的小鱼、喷水一冲一停的章鱼游过。<br>
+  上方有拍翼的蝠鲼、成群摆尾的小鱼、喷水一冲一停的章鱼，一律头朝游动方向游过。<br>
   软网袋会随跑动和挥网甩动、收手后回摆，网袋兜住水母即算抓住。<br>
   连热点 <b>JellyFishTank</b>（无密码）→ 浏览器开 <b>192.168.4.1</b>；板子上的 BOOT 键也能召唤浪潮。</div>
   <div id="toast"></div>
@@ -92,7 +94,13 @@ var waveN=3, lastSb=-1, lastPt=-1;
 function toast(t){var e=document.getElementById('toast');e.textContent=t;e.style.opacity=1;clearTimeout(e._t);e._t=setTimeout(function(){e.style.opacity=0},1500);}
 function setN(n,i){waveN=n;['n3','n6','n10'].forEach(function(id,k){document.getElementById(id).classList.toggle('on',k===i)});}
 function wave(){fetch('/a?act=wave&n='+waveN).then(function(){toast('水母潮来了 · '+waveN+' 只')});}
-function act(a,who,el){fetch('/a?act='+a+'&who='+who);el.classList.add('hit');setTimeout(function(){el.classList.remove('hit')},180);}
+function act(a,who,el){
+  fetch('/a?act='+a+'&who='+who).then(function(r){
+    if(r.status===429){toast('挥网冷却中，稍等 3 秒');return;}
+    el.classList.add('hit');setTimeout(function(){el.classList.remove('hit')},180);
+    if(a==='jump')toast((who==='sb'?'海绵宝宝':'派大星')+'跳起来挥网！');
+  });
+}
 function refresh(){
   fetch('/s',{cache:'no-store'}).then(function(r){return r.json()}).then(function(s){
     document.getElementById('jn').textContent=s.jelly;

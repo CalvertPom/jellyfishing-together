@@ -3,7 +3,7 @@
 ESP32-S3-N16R8（16MB Flash + 8MB OPI PSRAM）+ 1.54 寸 ST7789 240×240，Arduino-ESP32 3.2.1。
 
 ## 文件
-- `JellyFishing.ino`：主程序，纯黑底整帧缓冲、抄网柔性物理、跳跃、水母脉动、背景生物、WiFi AP + HTTP 控制台
+- `JellyFishing.ino`：主程序，纯黑底整帧缓冲、抄网柔性物理、跳跃同时挥网与冷却、偶尔自动挥网、水母脉动、背景生物、WiFi AP + HTTP 控制台
 - `config.h`：引脚、颜色宏、屏幕与玩法参数
 - `sprites.h`：由 `gen_sprites.py` 烘焙的调色板索引精灵（索引 0 = 透明）
 - `web.h`：手机网页控制台（热点 `JellyFishTank` → `http://192.168.4.1`）
